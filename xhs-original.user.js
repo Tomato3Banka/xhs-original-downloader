@@ -1,10 +1,9 @@
 // ==UserScript==
 // @name         小红书右键下载无水印原图
 // @author       Tomato3
-// @version      1.1.0
+// @version      1.2.0
 // @description  在笔记配图上右键，按标题、图序和作者保存原图。
 // @match        https://www.xiaohongshu.com/*
-// @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
 // @connect      sns-img-hw.xhscdn.com
 // @connect      xhscdn.com
@@ -26,9 +25,15 @@
     return text.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 85);
   }
 
-  let selected;
+  let menu;
+  function closeMenu() { menu?.remove(); menu = null; }
+  window.addEventListener('pointerdown', e => {
+    if (!menu?.contains(e.target)) closeMenu();
+  }, true);
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); }, true);
+  window.addEventListener('blur', closeMenu);
   window.addEventListener('contextmenu', e => {
-    selected = null;
+    closeMenu();
     if (e.shiftKey) return;
     const layers = document.elementsFromPoint(e.clientX, e.clientY);
     const img = layers.find(el => el.matches('img') && el.closest('.swiper-slide, .note-slider, .note-image-container'));
@@ -43,12 +48,29 @@
     const title = root.querySelector('#detail-title, .note-content .title')?.textContent?.trim() || document.title.replace(/\s*[-_｜|]\s*小红书.*$/, '') || '小红书笔记';
     const author = root.querySelector('.author-wrapper .username, .author-container .username, .author .username')?.textContent?.trim() || '未知作者';
     const stem = safeName(title) + '__' + index + '_' + safeName(author) + '_来自小红书网页版';
-    selected = {url, stem};
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    menu = document.createElement('div');
+    menu.style.cssText = 'position:fixed;z-index:2147483647;background:#222;padding:5px;border-radius:8px;box-shadow:0 4px 18px #0005';
+    const actions = [
+      ['下载无水印原图', () => download(url, stem)],
+      ['复制图片', () => navigator.clipboard.write([new ClipboardItem({'image/png': asPNG(requestImage(img.currentSrc || img.src))})])]
+      ,['复制笔记链接', () => navigator.clipboard.writeText(location.href)]
+    ];
+    for (const [label, action] of actions) {
+      const item = document.createElement('button');
+      item.textContent = label;
+      item.style.cssText = 'display:block;width:100%;text-align:left;background:transparent;color:white;border:0;padding:8px 12px;font:14px sans-serif;cursor:pointer';
+      item.onclick = async () => {
+        closeMenu();
+        try { await action(); } catch (err) { alert(label + '失败：' + err.message); }
+      };
+      menu.append(item);
+    }
+    document.body.append(menu);
+    menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - menu.offsetWidth)) + 'px';
+    menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - menu.offsetHeight)) + 'px';
   }, true);
-  GM_registerMenuCommand('下载无水印原图', () => {
-    if (!selected) return alert('请先在笔记配图上右键。');
-    return download(selected.url, selected.stem);
-  });
 
   function requestImage(url) {
     return new Promise((resolve, reject) => GM_xmlhttpRequest({
@@ -57,6 +79,18 @@
       onerror: () => reject(Error('图片读取失败')),
       ontimeout: () => reject(Error('图片读取超时'))
     }));
+  }
+
+  async function asPNG(imagePromise) {
+    const image = await imagePromise;
+    const bitmap = await createImageBitmap(image);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext('2d').drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return new Promise((resolve, reject) => canvas.toBlob(blob =>
+      blob ? resolve(blob) : reject(Error('PNG 编码失败')), 'image/png'));
   }
 
   async function download(url, stem) {

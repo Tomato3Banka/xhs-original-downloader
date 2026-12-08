@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         小红书右键下载无水印原图
 // @author       Tomato3
-// @version      1.0.0
+// @version      1.1.0
 // @description  在笔记配图上右键，按标题、图序和作者保存原图。
 // @match        https://www.xiaohongshu.com/*
+// @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
 // @connect      sns-img-hw.xhscdn.com
 // @connect      xhscdn.com
@@ -25,15 +26,9 @@
     return text.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 85);
   }
 
-  let menu;
-  function closeMenu() { menu?.remove(); menu = null; }
-  window.addEventListener('pointerdown', e => {
-    if (!menu?.contains(e.target)) closeMenu();
-  }, true);
-  window.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); }, true);
-  window.addEventListener('blur', closeMenu);
+  let selected;
   window.addEventListener('contextmenu', e => {
-    closeMenu();
+    selected = null;
     if (e.shiftKey) return;
     const layers = document.elementsFromPoint(e.clientX, e.clientY);
     const img = layers.find(el => el.matches('img') && el.closest('.swiper-slide, .note-slider, .note-image-container'));
@@ -48,27 +43,12 @@
     const title = root.querySelector('#detail-title, .note-content .title')?.textContent?.trim() || document.title.replace(/\s*[-_｜|]\s*小红书.*$/, '') || '小红书笔记';
     const author = root.querySelector('.author-wrapper .username, .author-container .username, .author .username')?.textContent?.trim() || '未知作者';
     const stem = safeName(title) + '__' + index + '_' + safeName(author) + '_来自小红书网页版';
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    menu = document.createElement('div');
-    menu.style.cssText = 'position:fixed;z-index:2147483647;background:#222;padding:5px;border-radius:8px;box-shadow:0 4px 18px #0005';
-    const actions = [
-      ['下载无水印原图', () => download(url, stem)],
-    ];
-    for (const [label, action] of actions) {
-      const item = document.createElement('button');
-      item.textContent = label;
-      item.style.cssText = 'display:block;width:100%;text-align:left;background:transparent;color:white;border:0;padding:8px 12px;font:14px sans-serif;cursor:pointer';
-      item.onclick = async () => {
-        closeMenu();
-        try { await action(); } catch (err) { alert(label + '失败：' + err.message); }
-      };
-      menu.append(item);
-    }
-    document.body.append(menu);
-    menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - menu.offsetWidth)) + 'px';
-    menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - menu.offsetHeight)) + 'px';
+    selected = {url, stem};
   }, true);
+  GM_registerMenuCommand('下载无水印原图', () => {
+    if (!selected) return alert('请先在笔记配图上右键。');
+    return download(selected.url, selected.stem);
+  });
 
   function requestImage(url) {
     return new Promise((resolve, reject) => GM_xmlhttpRequest({

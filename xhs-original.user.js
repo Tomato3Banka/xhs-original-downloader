@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书右键下载无水印原图
 // @author       Tomato3
-// @version      1.3.0
+// @version      1.4.0
 // @description  在笔记配图上右键，按标题、图序和作者保存原图。
 // @match        https://www.xiaohongshu.com/*
 // @grant        GM_xmlhttpRequest
@@ -18,7 +18,7 @@
     if (!url.hostname.endsWith('.xhscdn.com')) return;
     const match = url.pathname.match(/\/(notes_pre_post\/)?([a-zA-Z0-9_-]+)(?:![^/]*)?$/);
     if (match) return 'https://sns-img-hw.xhscdn.com/' + (match[1] || '') + match[2];
-
+    return url.href;
   }
 
   function safeName(text) {
@@ -37,7 +37,8 @@
     if (e.shiftKey) return;
     const layers = document.elementsFromPoint(e.clientX, e.clientY);
     const img = layers.find(el => el.matches('img') && el.closest('.swiper-slide, .note-slider, .note-image-container'));
-    const url = original(img?.currentSrc || img?.src);
+    const displayed = img?.currentSrc || img?.src;
+    const url = original(displayed);
     if (!url) return;
     const root = img.closest('.note-container, #noteContainer, .note-detail-mask') || document;
     const carousel = img.closest('.swiper-wrapper, .note-slider') || root;
@@ -53,8 +54,8 @@
     menu = document.createElement('div');
     menu.style.cssText = 'position:fixed;z-index:2147483647;background:#222;padding:5px;border-radius:8px;box-shadow:0 4px 18px #0005';
     const actions = [
-      ['下载无水印原图', () => download(url, stem)],
-      ['复制图片', () => navigator.clipboard.write([new ClipboardItem({'image/png': asPNG(requestImage(url))})])]
+      ['下载无水印原图', () => download(url, displayed, stem)],
+      ['复制图片', () => navigator.clipboard.write([new ClipboardItem({'image/png': asPNG(loadImage(url, displayed))})])]
       ,['复制笔记链接', () => navigator.clipboard.writeText(location.href)]
     ];
     for (const [label, action] of actions) {
@@ -75,10 +76,19 @@
   function requestImage(url) {
     return new Promise((resolve, reject) => GM_xmlhttpRequest({
       method: 'GET', url, responseType: 'blob', timeout: 30000,
-      onload: r => r.status === 200 ? resolve(r.response) : reject(Error('HTTP ' + r.status)),
+      onload: resolve,
       onerror: () => reject(Error('图片读取失败')),
       ontimeout: () => reject(Error('图片读取超时'))
     }));
+  }
+
+  async function loadImage(url, displayed) {
+    let result = await requestImage(url);
+    if (result.status === 404 && url !== displayed) {
+      result = await requestImage(displayed);
+    }
+    if (result.status !== 200) throw Error('HTTP ' + result.status);
+    return result.response;
   }
 
   async function asPNG(imagePromise) {
@@ -93,8 +103,8 @@
       blob ? resolve(blob) : reject(Error('PNG 编码失败')), 'image/png'));
   }
 
-  async function download(url, stem) {
-    const blob = await requestImage(url);
+  async function download(url, displayed, stem) {
+    const blob = await loadImage(url, displayed);
     const header = String.fromCharCode(...new Uint8Array(await blob.slice(0,32).arrayBuffer()));
     const ext = header.startsWith('\xff\xd8\xff') ? 'jpg' : header.startsWith('\x89PNG') ? 'png' :
       header.startsWith('RIFF') && header.slice(8,12) === 'WEBP' ? 'webp' :

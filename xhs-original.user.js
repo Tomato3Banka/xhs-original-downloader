@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         小红书右键下载无水印原图
 // @author       Tomato3
-// @version      1.4.1
-// @description  在笔记配图上右键，按标题、图序和作者保存原图。
+// @version      1.5.0
+// @description  在笔记配图或播放器上右键，保存原图或视频。
 // @match        https://www.xiaohongshu.com/*
 // @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
 // @connect      sns-img-hw.xhscdn.com
 // @connect      xhscdn.com
 // @run-at       document-start
@@ -36,28 +37,30 @@
     closeMenu();
     if (e.shiftKey) return;
     const layers = document.elementsFromPoint(e.clientX, e.clientY);
+    const video = layers.find(el => el.matches('video')) ||
+      layers.find(el => el.matches('xgplayer, .xgplayer, .video-player, .player-container'))?.querySelector('video');
     const img = layers.find(el => el.matches('img') && el.closest('.swiper-slide, .note-slider, .note-image-container'));
     const displayed = img?.currentSrc || img?.src;
     const url = original(displayed);
-    if (!url) return;
-    const root = img.closest('.note-container, #noteContainer, .note-detail-mask') || document;
-    const carousel = img.closest('.swiper-wrapper, .note-slider') || root;
-    const slide = img.closest('.swiper-slide');
+    if (!url && !video) return;
+    const root = (video || img).closest('.note-container, #noteContainer, .note-detail-mask') || document;
+    const carousel = img?.closest('.swiper-wrapper, .note-slider') || root;
+    const slide = img?.closest('.swiper-slide');
     const ids = [...new Set(Array.from(carousel.querySelectorAll('img'), el => original(el.currentSrc || el.src)).filter(Boolean))];
     const position = slide?.getAttribute('data-swiper-slide-index');
     const index = /^\d+$/.test(position ?? '') ? Number(position) + 1 : Math.max(1, ids.indexOf(url) + 1);
     const title = root.querySelector('#detail-title, .note-content .title')?.textContent?.trim() || document.title.replace(/\s*[-_｜|]\s*小红书.*$/, '') || '小红书笔记';
     const author = root.querySelector('.author-wrapper .username, .author-container .username, .author .username')?.textContent?.trim() || '未知作者';
-    const stem = safeName(title) + '_' + index + '_' + safeName(author) + '_来自小红书网页版';
+    const stem = safeName(title) + (video ? '_' : '_' + index + '_') + safeName(author) + '_来自小红书网页版';
     e.preventDefault();
     e.stopImmediatePropagation();
     menu = document.createElement('div');
     menu.style.cssText = 'position:fixed;z-index:2147483647;background:#222;padding:5px;border-radius:8px;box-shadow:0 4px 18px #0005';
-    const actions = [
+    const actions = video ? [['下载视频', () => downloadVideo(video, stem)]] : [
       ['下载无水印原图', () => download(url, displayed, stem)],
       ['复制图片', () => navigator.clipboard.write([new ClipboardItem({'image/png': asPNG(loadImage(url, displayed))})])]
-      ,['复制笔记链接', () => navigator.clipboard.writeText(location.href)]
     ];
+    actions.push(['复制笔记链接', () => navigator.clipboard.writeText(location.href)]);
     for (const [label, action] of actions) {
       const item = document.createElement('button');
       item.textContent = label;
@@ -110,6 +113,40 @@
       header.startsWith('RIFF') && header.slice(8,12) === 'WEBP' ? 'webp' :
       header.startsWith('GIF8') ? 'gif' : header.slice(4,8) === 'ftyp' && /avi[fs]/.test(header) ? 'avif' : '';
     if (!ext) throw Error('CDN 返回了无法识别的图片格式');
+    save(blob, stem, ext);
+  }
+
+  async function downloadVideo(video, stem) {
+    const candidates = [video.currentSrc, video.getAttribute('src'), ...Array.from(video.querySelectorAll('source'), el => el.src)];
+    const noteId = location.pathname.match(/\/([a-f\d]{24})\/?$/i)?.[1];
+    const map = unsafeWindow.__INITIAL_STATE__?.note?.noteDetailMap;
+    const streams = (map?.[noteId] || map?._value?.[noteId])?.note?.video?.media?.stream;
+    for (const stream of Object.values(streams || {}).flat()) {
+      candidates.push(stream?.masterUrl, ...(Array.isArray(stream?.backupUrls) ? stream.backupUrls : []));
+    }
+    let reason = '未找到可下载的视频文件地址，请先播放视频后重试。';
+    for (const src of new Set(candidates.filter(Boolean))) {
+      const url = new URL(src, location.href);
+      if (!['https:', 'http:'].includes(url.protocol) || /\.m3u8$|\.mpd$/i.test(url.pathname)) continue;
+      try {
+        url.protocol = 'https:';
+        const response = await new Promise((resolve, reject) => GM_xmlhttpRequest({
+          method: 'GET', url: url.href, responseType: 'blob', timeout: 300000,
+          onload: resolve, onerror: () => reject(Error('视频读取失败')), ontimeout: () => reject(Error('视频读取超时'))
+        }));
+        if (response.status !== 200) throw Error('HTTP ' + response.status);
+        const blob = response.response;
+        const header = String.fromCharCode(...new Uint8Array(await blob.slice(0, 16).arrayBuffer()));
+        const ext = header.slice(4, 8) === 'ftyp' ? 'mp4' : header.startsWith('\x1a\x45\xdf\xa3') ? 'webm' : '';
+        if (!ext) throw Error('未识别到完整的 MP4 或 WebM 视频文件');
+        save(blob, stem, ext);
+        return;
+      } catch (err) { reason = err.message; }
+    }
+    throw Error(reason);
+  }
+
+  function save(blob, stem, ext) {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = stem + '.' + ext;

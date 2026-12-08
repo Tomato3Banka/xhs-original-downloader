@@ -1,0 +1,97 @@
+// ==UserScript==
+// @name         小红书右键下载无水印原图
+// @author       Tomato3
+// @version      1.0.0
+// @description  在笔记配图上右键，按标题、图序和作者保存原图。
+// @match        https://www.xiaohongshu.com/*
+// @grant        GM_xmlhttpRequest
+// @connect      sns-img-hw.xhscdn.com
+// @connect      xhscdn.com
+// @run-at       document-start
+// ==/UserScript==
+
+(() => {
+  'use strict';
+  function original(src) {
+    if (!src) return;
+    const url = new URL(src, location.href);
+    if (!url.hostname.endsWith('.xhscdn.com')) return;
+    const match = url.pathname.match(/\/(notes_pre_post\/)?([a-zA-Z0-9_-]+)(?:![^/]*)?$/);
+    if (match) return 'https://sns-img-hw.xhscdn.com/' + (match[1] || '') + match[2];
+
+  }
+
+  function safeName(text) {
+    return text.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 85);
+  }
+
+  let menu;
+  function closeMenu() { menu?.remove(); menu = null; }
+  window.addEventListener('pointerdown', e => {
+    if (!menu?.contains(e.target)) closeMenu();
+  }, true);
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); }, true);
+  window.addEventListener('blur', closeMenu);
+  window.addEventListener('contextmenu', e => {
+    closeMenu();
+    if (e.shiftKey) return;
+    const layers = document.elementsFromPoint(e.clientX, e.clientY);
+    const img = layers.find(el => el.matches('img') && el.closest('.swiper-slide, .note-slider, .note-image-container'));
+    const url = original(img?.currentSrc || img?.src);
+    if (!url) return;
+    const root = img.closest('.note-container, #noteContainer, .note-detail-mask') || document;
+    const carousel = img.closest('.swiper-wrapper, .note-slider') || root;
+    const slide = img.closest('.swiper-slide');
+    const ids = [...new Set(Array.from(carousel.querySelectorAll('img'), el => original(el.currentSrc || el.src)).filter(Boolean))];
+    const position = slide?.getAttribute('data-swiper-slide-index');
+    const index = /^\d+$/.test(position ?? '') ? Number(position) + 1 : Math.max(1, ids.indexOf(url) + 1);
+    const title = root.querySelector('#detail-title, .note-content .title')?.textContent?.trim() || document.title.replace(/\s*[-_｜|]\s*小红书.*$/, '') || '小红书笔记';
+    const author = root.querySelector('.author-wrapper .username, .author-container .username, .author .username')?.textContent?.trim() || '未知作者';
+    const stem = safeName(title) + '__' + index + '_' + safeName(author) + '_来自小红书网页版';
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    menu = document.createElement('div');
+    menu.style.cssText = 'position:fixed;z-index:2147483647;background:#222;padding:5px;border-radius:8px;box-shadow:0 4px 18px #0005';
+    const actions = [
+      ['下载无水印原图', () => download(url, stem)],
+    ];
+    for (const [label, action] of actions) {
+      const item = document.createElement('button');
+      item.textContent = label;
+      item.style.cssText = 'display:block;width:100%;text-align:left;background:transparent;color:white;border:0;padding:8px 12px;font:14px sans-serif;cursor:pointer';
+      item.onclick = async () => {
+        closeMenu();
+        try { await action(); } catch (err) { alert(label + '失败：' + err.message); }
+      };
+      menu.append(item);
+    }
+    document.body.append(menu);
+    menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - menu.offsetWidth)) + 'px';
+    menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - menu.offsetHeight)) + 'px';
+  }, true);
+
+  function requestImage(url) {
+    return new Promise((resolve, reject) => GM_xmlhttpRequest({
+      method: 'GET', url, responseType: 'blob', timeout: 30000,
+      onload: r => r.status === 200 ? resolve(r.response) : reject(Error('HTTP ' + r.status)),
+      onerror: () => reject(Error('图片读取失败')),
+      ontimeout: () => reject(Error('图片读取超时'))
+    }));
+  }
+
+  async function download(url, stem) {
+    const blob = await requestImage(url);
+    const header = String.fromCharCode(...new Uint8Array(await blob.slice(0,32).arrayBuffer()));
+    const ext = header.startsWith('\xff\xd8\xff') ? 'jpg' : header.startsWith('\x89PNG') ? 'png' :
+      header.startsWith('RIFF') && header.slice(8,12) === 'WEBP' ? 'webp' :
+      header.startsWith('GIF8') ? 'gif' : header.slice(4,8) === 'ftyp' && /avi[fs]/.test(header) ? 'avif' : '';
+    if (!ext) throw Error('CDN 返回了无法识别的图片格式');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = stem + '.' + ext;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  }
+})();

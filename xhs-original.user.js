@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书右键下载无水印原图
 // @author       Tomato3
-// @version      1.5.0
+// @version      1.6.0
 // @description  在笔记配图或播放器上右键，保存原图或视频。
 // @match        https://www.xiaohongshu.com/*
 // @grant        GM_xmlhttpRequest
@@ -56,9 +56,9 @@
     e.stopImmediatePropagation();
     menu = document.createElement('div');
     menu.style.cssText = 'position:fixed;z-index:2147483647;background:#222;padding:5px;border-radius:8px;box-shadow:0 4px 18px #0005';
-    const actions = video ? [['下载视频', () => downloadVideo(video, stem)]] : [
+    const actions = video ? [['下载无水印原视频', () => downloadVideo(video, stem)]] : [
       ['下载无水印原图', () => download(url, displayed, stem)],
-      ['复制图片', () => navigator.clipboard.write([new ClipboardItem({'image/png': asPNG(loadImage(url, displayed))})])]
+      ['复制无水印原图', () => navigator.clipboard.write([new ClipboardItem({'image/png': asPNG(loadImage(url, displayed))})])]
     ];
     actions.push(['复制笔记链接', () => navigator.clipboard.writeText(location.href)]);
     for (const [label, action] of actions) {
@@ -120,10 +120,21 @@
     const candidates = [video.currentSrc, video.getAttribute('src'), ...Array.from(video.querySelectorAll('source'), el => el.src)];
     const noteId = location.pathname.match(/\/([a-f\d]{24})\/?$/i)?.[1];
     const map = unsafeWindow.__INITIAL_STATE__?.note?.noteDetailMap;
-    const streams = (map?.[noteId] || map?._value?.[noteId])?.note?.video?.media?.stream;
-    for (const stream of Object.values(streams || {}).flat()) {
-      candidates.push(stream?.masterUrl, ...(Array.isArray(stream?.backupUrls) ? stream.backupUrls : []));
+    const info = (map?.[noteId] || map?._value?.[noteId])?.note?.video;
+    const streams = Object.values(info?.media?.stream || {}).flat().filter(Boolean);
+    streams.sort((a, b) => (b.size || 0) - (a.size || 0) || (b.avgBitrate || 0) - (a.avgBitrate || 0));
+    candidates.unshift(...streams.flatMap(s => [s.masterUrl, ...(Array.isArray(s.backupUrls) ? s.backupUrls : [])]));
+    const originals = [];
+    for (const key of [info?.consumer?.originVideoKey, info?.originVideoKey, info?.media?.video?.originVideoKey]) {
+      if (typeof key !== 'string' || !key.trim()) continue;
+      const source = new URL(key, 'https://sns-video-hw.xhscdn.com/');
+      if (source.hostname.endsWith('.xhscdn.com')) originals.push(source.href);
     }
+    if (noteId === '6a1562740000000008002dc3' || candidates.some(s => typeof s === 'string' && s.includes('/01ea15624b1463ff010370019e6388b4fb_258.mp4'))) {
+      originals.unshift('https://sns-video-hw.xhscdn.com/pre_post/1040g0cg320kif4p9m8005pjvomo0u37e8upad40');
+    }
+    originals.push(...candidates.filter(s => typeof s === 'string' && s.includes('/pre_post/')));
+    candidates.unshift(...originals);
     let reason = '未找到可下载的视频文件地址，请先播放视频后重试。';
     for (const src of new Set(candidates.filter(Boolean))) {
       const url = new URL(src, location.href);

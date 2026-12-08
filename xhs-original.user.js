@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书右键下载无水印原图
 // @author       Tomato3
-// @version      1.4.0
+// @version      1.4.1
 // @description  在笔记配图上右键，按标题、图序和作者保存原图。
 // @match        https://www.xiaohongshu.com/*
 // @grant        GM_xmlhttpRequest
@@ -48,7 +48,7 @@
     const index = /^\d+$/.test(position ?? '') ? Number(position) + 1 : Math.max(1, ids.indexOf(url) + 1);
     const title = root.querySelector('#detail-title, .note-content .title')?.textContent?.trim() || document.title.replace(/\s*[-_｜|]\s*小红书.*$/, '') || '小红书笔记';
     const author = root.querySelector('.author-wrapper .username, .author-container .username, .author .username')?.textContent?.trim() || '未知作者';
-    const stem = safeName(title) + '__' + index + '_' + safeName(author) + '_来自小红书网页版';
+    const stem = safeName(title) + '_' + index + '_' + safeName(author) + '_来自小红书网页版';
     e.preventDefault();
     e.stopImmediatePropagation();
     menu = document.createElement('div');

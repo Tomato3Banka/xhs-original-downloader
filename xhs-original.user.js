@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书右键下载无水印原图
 // @author       Tomato3
-// @version      1.6.0
+// @version      1.6.1
 // @description  在笔记配图或播放器上右键，保存原图或视频。
 // @match        https://www.xiaohongshu.com/*
 // @grant        GM_xmlhttpRequest
@@ -58,7 +58,7 @@
     menu.style.cssText = 'position:fixed;z-index:2147483647;background:#222;padding:5px;border-radius:8px;box-shadow:0 4px 18px #0005';
     const actions = video ? [['下载无水印原视频', () => downloadVideo(video, stem)]] : [
       ['下载无水印原图', () => download(url, displayed, stem)],
-      ['复制无水印原图', () => navigator.clipboard.write([new ClipboardItem({'image/png': asPNG(loadImage(url, displayed))})])]
+      ['复制无水印原图', () => navigator.clipboard.write([new ClipboardItem({'image/png': asPNG(url, displayed)})])]
     ];
     actions.push(['复制笔记链接', () => navigator.clipboard.writeText(location.href)]);
     for (const [label, action] of actions) {
@@ -88,15 +88,28 @@
   async function loadImage(url, displayed) {
     let result = await requestImage(url);
     if (result.status === 404 && url !== displayed) {
-      result = await requestImage(displayed);
+      url = displayed;
+      result = await requestImage(url);
     }
     if (result.status !== 200) throw Error('HTTP ' + result.status);
-    return result.response;
+    const blob = result.response;
+    return { blob, url, ext: await imageExtension(blob) };
   }
 
-  async function asPNG(imagePromise) {
-    const image = await imagePromise;
-    const bitmap = await createImageBitmap(image);
+  async function asPNG(url, displayed) {
+    const image = await loadImage(url, displayed);
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(image.blob);
+    } catch (error) {
+      if (!['heic', 'heif'].includes(image.ext)) throw error;
+      const jpeg = new URL(image.url);
+      if (jpeg.hostname === 'sns-img-hw.xhscdn.com') jpeg.hostname = 'sns-img-qc.xhscdn.com';
+      jpeg.search = '?imageView2/2/format/jpg';
+      const response = await requestImage(jpeg.href);
+      if (response.status !== 200) throw Error('JPEG 转换失败，HTTP ' + response.status);
+      bitmap = await createImageBitmap(response.response);
+    }
     const canvas = document.createElement('canvas');
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
@@ -106,12 +119,21 @@
       blob ? resolve(blob) : reject(Error('PNG 编码失败')), 'image/png'));
   }
 
-  async function download(url, displayed, stem) {
-    const blob = await loadImage(url, displayed);
+  async function imageExtension(blob) {
     const header = String.fromCharCode(...new Uint8Array(await blob.slice(0,32).arrayBuffer()));
+    if (header.slice(4, 8) === 'ftyp') {
+      if (/avi[fs]/.test(header)) return 'avif';
+      if (/he(?:ic|ix|vc|vx|im|is|vm|vs)/.test(header)) return 'heic';
+      if (/mif1|msf1|heif/.test(header)) return 'heif';
+    }
     const ext = header.startsWith('\xff\xd8\xff') ? 'jpg' : header.startsWith('\x89PNG') ? 'png' :
       header.startsWith('RIFF') && header.slice(8,12) === 'WEBP' ? 'webp' :
-      header.startsWith('GIF8') ? 'gif' : header.slice(4,8) === 'ftyp' && /avi[fs]/.test(header) ? 'avif' : '';
+      header.startsWith('GIF8') ? 'gif' : '';
+    return ext;
+  }
+
+  async function download(url, displayed, stem) {
+    const { blob, ext } = await loadImage(url, displayed);
     if (!ext) throw Error('CDN 返回了无法识别的图片格式');
     save(blob, stem, ext);
   }
